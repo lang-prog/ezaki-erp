@@ -18,6 +18,7 @@ use App\Models\PurchaseBill;
 use App\Models\Receipt;
 use App\Models\SalesBill;
 use App\Models\User;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -161,7 +162,7 @@ class AccountingService
             $counterpartyAccount = $counterpartyType === 'other' ? $this->postableOtherAccount($company, (int) $data['other_account_id'], $sourceAccount) : $party?->account;
             $date = $data['receipt_date'];
             $period = $this->foundation->openPeriodFor($company, $date);
-            $receiptNumber = $this->nextDocumentNumber($company, 'receipts', 'receipt_number', 'RCT');
+            $receiptNumber = $this->nextDocumentNumber($company, 'receipts', 'receipt_number', 'RCT', $date);
             $receipt = Receipt::query()->create([
                 'company_id' => $company->id, 'party_id' => $party?->id, 'other_account_id' => $counterpartyType === 'other' ? $counterpartyAccount->id : null, 'counterparty_type' => $counterpartyType,
                 'cashbox_id' => $data['cashbox_id'] ?? null, 'bank_id' => $data['bank_id'] ?? null,
@@ -192,7 +193,7 @@ class AccountingService
             $counterpartyAccount = $counterpartyType === 'other' ? $this->postableOtherAccount($company, (int) $data['other_account_id'], $sourceAccount) : $party?->account;
             $date = $data['voucher_date'];
             $period = $this->foundation->openPeriodFor($company, $date);
-            $voucherNumber = $this->nextDocumentNumber($company, 'payment_vouchers', 'voucher_number', 'PV');
+            $voucherNumber = $this->nextDocumentNumber($company, 'payment_vouchers', 'voucher_number', 'PV', $date);
             $voucher = PaymentVoucher::query()->create([
                 'company_id' => $company->id, 'party_id' => $party?->id, 'other_account_id' => $counterpartyType === 'other' ? $counterpartyAccount->id : null, 'counterparty_type' => $counterpartyType,
                 'cashbox_id' => $data['cashbox_id'] ?? null, 'bank_id' => $data['bank_id'] ?? null,
@@ -396,7 +397,7 @@ class AccountingService
         $debits = round(array_sum(array_column($lines, 'debit')), 2);
         $credits = round(array_sum(array_column($lines, 'credit')), 2);
         throw_if($debits <= 0 || $debits !== $credits, ValidationException::withMessages(['amount' => 'Journal entries must balance to a positive amount.']));
-        $entryNumber = $this->nextDocumentNumber($company, 'journal_entries', 'entry_number', 'JE');
+        $entryNumber = $this->nextDocumentNumber($company, 'journal_entries', 'entry_number', 'JE', $date);
         $entry = JournalEntry::query()->create([
             'company_id' => $company->id, 'fiscal_period_id' => $period->id, 'created_by' => $actor->id,
             'reversal_of_id' => $reversalOf, 'entry_number' => $entryNumber, 'entry_date' => $date,
@@ -411,10 +412,27 @@ class AccountingService
         return $entry->load('lines');
     }
 
-    private function nextDocumentNumber(Company $company, string $table, string $column, string $prefix): string
+    private function nextDocumentNumber(Company $company, string $table, string $column, string $prefix, string $date): string
     {
-        $next = DB::table($table)->where('company_id', $company->id)->lockForUpdate()->count() + 1;
+        $year = CarbonImmutable::parse($date)->format('Y');
+        $numberPrefix = sprintf('%s-%s-', $prefix, $year);
+        $pattern = '/^'.preg_quote($numberPrefix, '/').'([0-9]+)$/D';
 
-        return sprintf('%s-%s-%06d', $prefix, now()->format('Y'), $next);
+        Company::query()->whereKey($company->id)->lockForUpdate()->firstOrFail();
+
+        $numbers = DB::table($table)
+            ->where('company_id', $company->id)
+            ->where($column, 'like', $numberPrefix.'%')
+            ->lockForUpdate()
+            ->pluck($column);
+
+        $highest = 0;
+        foreach ($numbers as $number) {
+            if (preg_match($pattern, (string) $number, $matches) === 1) {
+                $highest = max($highest, (int) $matches[1]);
+            }
+        }
+
+        return sprintf('%s-%s-%06d', $prefix, $year, $highest + 1);
     }
 }

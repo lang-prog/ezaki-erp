@@ -6,8 +6,11 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\Company;
+use App\Models\FiscalPeriod;
 use App\Models\Plan;
+use App\Models\PurchaseBill;
 use App\Models\Receipt;
+use App\Models\SalesBill;
 use App\Models\Subscription;
 use App\Models\User;
 use App\Services\AccountingFoundationService;
@@ -22,6 +25,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\TestCase;
 
 class AccountingUxSettlementsTest extends TestCase
@@ -272,6 +276,86 @@ class AccountingUxSettlementsTest extends TestCase
         $operations->approveSales($context['company'], $context['user'], $draft->fresh());
     }
 
+    public function test_purchase_and_sales_approval_continue_after_imported_opening_entries_and_are_idempotent(): void
+    {
+        $context = $this->tenant('imported-entry-number');
+        $this->seedImportedJournalHistory($context);
+        $operations = app(OperationsService::class);
+
+        $purchase = $operations->savePurchase($context['company'], $context['user'], [
+            'branch_id' => $context['branch']->id,
+            'warehouse_id' => $context['warehouse']->id,
+            'supplier_id' => $context['supplier']->id,
+            'supplier_bill_number' => 'IMPORTED-PURCHASE-1',
+            'supplier_bill_date' => '2026-06-01',
+            'total_factory_weight' => 2,
+            'total_actual_weight' => 2,
+            'total_packages' => 1,
+            'payment_method' => 'credit',
+            'due_date' => '2026-07-01',
+            'lines' => [['product_id' => $context['product']->id, 'factory_weight' => 2, 'actual_weight' => 2, 'packages' => 1, 'unit_price' => 100]],
+        ], true);
+        $sale = $operations->saveSales(
+            $context['company'],
+            $context['user'],
+            $this->salesPayload($context, 'IMPORTED-SALE-1', [['actual_weight' => 1]], ['total_actual_weight' => 1]),
+            true,
+        );
+
+        $this->assertSame('JE-2026-000131', DB::table('journal_entries')->where('id', $purchase->journal_entry_id)->value('entry_number'));
+        $this->assertSame('JE-2026-000132', DB::table('journal_entries')->where('id', $sale->journal_entry_id)->value('entry_number'));
+        foreach ([$purchase, $sale] as $bill) {
+            $totals = DB::table('journal_lines')
+                ->where('journal_entry_id', $bill->journal_entry_id)
+                ->selectRaw('SUM(debit) as debit_total, SUM(credit) as credit_total')
+                ->first();
+            $this->assertSame((float) $totals->debit_total, (float) $totals->credit_total);
+            $this->assertGreaterThan(0, (float) $totals->debit_total);
+        }
+
+        $purchaseMovements = DB::table('stock_movements')->where('source_type', PurchaseBill::class)->where('source_id', $purchase->id)->count();
+        $saleMovements = DB::table('stock_movements')->where('source_type', SalesBill::class)->where('source_id', $sale->id)->count();
+        $this->assertSame($purchase->journal_entry_id, $operations->approvePurchase($context['company'], $context['user'], $purchase)->journal_entry_id);
+        $this->assertSame($sale->journal_entry_id, $operations->approveSales($context['company'], $context['user'], $sale)->journal_entry_id);
+        $this->assertSame($purchaseMovements, DB::table('stock_movements')->where('source_type', PurchaseBill::class)->where('source_id', $purchase->id)->count());
+        $this->assertSame($saleMovements, DB::table('stock_movements')->where('source_type', SalesBill::class)->where('source_id', $sale->id)->count());
+        $this->assertSame(1, DB::table('journal_entries')->where('source_type', PurchaseBill::class)->where('source_id', $purchase->id)->count());
+        $this->assertSame(1, DB::table('journal_entries')->where('source_type', SalesBill::class)->where('source_id', $sale->id)->count());
+    }
+
+    public function test_failed_purchase_posting_rolls_back_inventory_and_keeps_bill_in_draft(): void
+    {
+        $context = $this->tenant('number-rollback');
+        $purchase = app(OperationsService::class)->savePurchase($context['company'], $context['user'], [
+            'branch_id' => $context['branch']->id,
+            'warehouse_id' => $context['warehouse']->id,
+            'supplier_id' => $context['supplier']->id,
+            'supplier_bill_number' => 'ROLLBACK-PURCHASE-1',
+            'supplier_bill_date' => '2026-06-01',
+            'total_factory_weight' => 2,
+            'total_actual_weight' => 2,
+            'total_packages' => 1,
+            'payment_method' => 'credit',
+            'due_date' => '2026-07-01',
+            'lines' => [['product_id' => $context['product']->id, 'factory_weight' => 2, 'actual_weight' => 2, 'packages' => 1, 'unit_price' => 100]],
+        ]);
+        $balanceBefore = DB::table('stock_balances')->where('warehouse_id', $context['warehouse']->id)->where('product_id', $context['product']->id)->value('quantity');
+        $period = FiscalPeriod::query()->where('company_id', $context['company']->id)->where('name', '2026')->firstOrFail();
+        $period->forceFill(['status' => 'closed'])->save();
+
+        try {
+            app(OperationsService::class)->approvePurchase($context['company'], $context['user'], $purchase);
+            $this->fail('A purchase in a closed period must not be approved.');
+        } catch (HttpException $exception) {
+            $this->assertSame(409, $exception->getStatusCode());
+        }
+
+        $this->assertSame('draft', $purchase->fresh()->status);
+        $this->assertSame((float) $balanceBefore, (float) DB::table('stock_balances')->where('warehouse_id', $context['warehouse']->id)->where('product_id', $context['product']->id)->value('quantity'));
+        $this->assertSame(0, DB::table('stock_movements')->where('source_type', PurchaseBill::class)->where('source_id', $purchase->id)->count());
+        $this->assertSame(0, DB::table('journal_entries')->where('source_type', PurchaseBill::class)->where('source_id', $purchase->id)->count());
+    }
+
     public function test_weight_policy_defaults_to_factory_weight_and_locks_after_the_first_approved_purchase(): void
     {
         $context = $this->tenant('policy');
@@ -402,6 +486,49 @@ class AccountingUxSettlementsTest extends TestCase
             'due_date' => '2026-07-01',
             'lines' => array_map(fn (array $line): array => $line + ['product_id' => $context['product']->id, 'unit_price' => 100], $lines),
         ], $header);
+    }
+
+    private function seedImportedJournalHistory(array $context): void
+    {
+        $period = FiscalPeriod::query()->where('company_id', $context['company']->id)->where('name', '2026')->first()
+            ?? app(AccountingFoundationService::class)->createPeriod($context['company'], '2026', '2026-01-01', '2026-12-31');
+        $now = now();
+        $entries = [];
+        for ($number = 1; $number <= 129; $number++) {
+            if ($number === 25) {
+                continue;
+            }
+            $entries[] = [
+                'company_id' => $context['company']->id,
+                'fiscal_period_id' => $period->id,
+                'created_by' => $context['user']->id,
+                'entry_number' => sprintf('JE-2026-%06d', $number),
+                'entry_date' => '2026-01-01',
+                'description' => 'Imported opening balance',
+                'source_type' => 'App\\Models\\CustomerSupplier',
+                'source_id' => $number,
+                'status' => 'posted',
+                'posted_at' => $now,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ];
+        }
+        DB::table('journal_entries')->insert($entries);
+        DB::table('journal_entries')->insert([
+            'id' => 263,
+            'company_id' => $context['company']->id,
+            'fiscal_period_id' => $period->id,
+            'created_by' => $context['user']->id,
+            'entry_number' => 'JE-2026-000130',
+            'entry_date' => '2026-01-01',
+            'description' => 'Opening balance - ترانس سبلاي',
+            'source_type' => 'App\\Models\\CustomerSupplier',
+            'source_id' => 910,
+            'status' => 'posted',
+            'posted_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
     }
 
     private function limitedUser(Company $company, string $key): User
