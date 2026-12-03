@@ -35,7 +35,7 @@ export default function BillView({ type, document, revisions = [], capabilities 
 
         <section className="erp-section document-hero-grid">
             <div className="document-reference"><span>{text('رقم المستند الداخلي', 'Internal document number')}</span><strong>{document.internal_number}</strong><small>{text('الحالة الحالية', 'Current status')}: {status}</small></div>
-            <div className="document-reference"><span>{purchase ? t('supplier') : t('customer')}</span><strong>{value(party, 'name')}</strong><small>{purchase ? value(document, 'supplier_bill_number') : value(document, 'customer_bill_number')}</small></div>
+            <div className="document-reference"><span>{purchase ? t('supplier') : t('customer')}</span><strong>{value(party, 'name')}</strong><small>{purchase ? t('supplierInvoiceNumber') : t('customerInvoiceNumber')}: {purchase ? value(document, 'supplier_bill_number') : value(document, 'customer_bill_number')}</small></div>
             <div className="document-reference"><span>{text('تاريخ المستند', 'Document date')}</span><strong>{date(purchase ? document.supplier_bill_date : document.bill_date)}</strong><small>{purchase ? `${t('warehouseEntryDate')}: ${date(document.warehouse_entry_date)}` : text('تاريخ فاتورة العميل', 'Customer bill date')}</small></div>
         </section>
 

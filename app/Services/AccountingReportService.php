@@ -304,13 +304,18 @@ class AccountingReportService
         return $this->payables($company, $threshold, $from, $to);
     }
 
-    public function partySummary(Company $company, ?string $kind, string $from, string $to): array
+    public function partySummary(Company $company, ?string $kind, string $from, string $to, string $status = 'active', ?string $search = null): array
     {
         $parties = CustomerSupplier::query()
             ->where('company_id', $company->id)
-            ->where('status', 'active')
+            ->when($status !== 'all', fn ($query) => $query->where('status', $status))
             ->when($kind === 'customer', fn ($query) => $query->where('is_customer', true))
             ->when($kind === 'supplier', fn ($query) => $query->where('is_supplier', true))
+            ->when($search !== null && $search !== '', fn ($query) => $query->where(function ($matches) use ($search): void {
+                $matches->where('name', 'like', '%'.$search.'%')
+                    ->orWhere('phone', 'like', '%'.$search.'%')
+                    ->orWhereHas('account', fn ($account) => $account->where('code', 'like', '%'.$search.'%'));
+            }))
             ->with('account:id,code,name')->orderBy('name')->get();
         $before = Carbon::parse($from)->subDay()->toDateString();
         $salesPeriod = $this->partyBillTotals($company, 'sales_bills', 'sales_bill_lines', 'customer_id', 'bill_date', $from, $to);

@@ -104,6 +104,15 @@ Status values: `OPEN` | `IN_PROGRESS` | `DONE` | `DEFERRED`
 | F4 | Dashboard charts | IN_PROGRESS | Dashboard daily-sales and payment/receipt visual aggregates are implemented and covered; operator visual confirmation pending. |
 | F5 | No Phase 4 / Velzon | DONE | Constraint honored throughout this continuation. |
 
+### G. Party archiving, search, invoice numbers and readability
+
+| ID | Item | Status | Notes |
+|---|---|---|---|
+| G1 | Archive/restore customers and suppliers | IN_PROGRESS | Uses the existing `customer_suppliers.status`, permission-gated tenant-scoped routes, audit reasons and retained history. Focused feature coverage is added; complete-suite and operator verification remain pending. |
+| G2 | Search/filter `/customers`, `/suppliers`, `/parties` | IN_PROGRESS | Server-side query filters Arabic/English names, phone and account code, with status/date filters and query-preserving pagination. Focused feature coverage is added; operator UI verification remains pending. |
+| G3 | Original supplier/customer invoice numbers | IN_PROGRESS | Separate original and internal numbers are exposed in operations, detail and print views, with NULL-safe display. Focused feature coverage is added; operator print verification remains pending. |
+| G4 | Global minimum readable text size | IN_PROGRESS | Small CSS text rules were raised to at least 12px, table headers to 13px, and print rules adjusted without changing print layout. Build passed; complete-suite and operator visual verification remain pending. |
+
 ---
 
 ## Completed

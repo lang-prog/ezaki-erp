@@ -37,7 +37,7 @@ class OperationsService
     public function savePurchase(Company $company, User $actor, array $data, bool $approve = false): PurchaseBill
     {
         return DB::transaction(function () use ($company, $actor, $data, $approve): PurchaseBill {
-            $supplier = CustomerSupplier::query()->where('company_id', $company->id)->where('is_supplier', true)->findOrFail((int) $data['supplier_id']);
+            $supplier = CustomerSupplier::query()->where('company_id', $company->id)->where('is_supplier', true)->where('status', 'active')->lockForUpdate()->findOrFail((int) $data['supplier_id']);
             $this->validateHeader($data, true);
             $this->assertWarehouseBelongsToBranch($company, (int) $data['branch_id'], (int) $data['warehouse_id']);
             $this->duplicateCheck($company, 'purchase', $data, $data['id'] ?? null);
@@ -80,7 +80,7 @@ class OperationsService
     public function saveSales(Company $company, User $actor, array $data, bool $approve = false): SalesBill
     {
         return DB::transaction(function () use ($company, $actor, $data, $approve): SalesBill {
-            $customer = CustomerSupplier::query()->where('company_id', $company->id)->where('is_customer', true)->lockForUpdate()->findOrFail((int) $data['customer_id']);
+            $customer = CustomerSupplier::query()->where('company_id', $company->id)->where('is_customer', true)->where('status', 'active')->lockForUpdate()->findOrFail((int) $data['customer_id']);
             $this->validateHeader($data, false);
             $this->assertWarehouseBelongsToBranch($company, (int) $data['branch_id'], (int) $data['warehouse_id']);
             $this->duplicateCheck($company, 'sales', $data, $data['id'] ?? null);
@@ -132,6 +132,7 @@ class OperationsService
             }
             $this->assertBill($company, $bill, 'draft');
             $bill->load('lines', 'supplier');
+            CustomerSupplier::query()->where('company_id', $company->id)->where('status', 'active')->lockForUpdate()->findOrFail($bill->supplier_id);
             $this->assertHeaderReconciles($company, $bill, true);
             $inventoryTotal = round((float) $bill->total - (float) $bill->vat_amount, 2);
             $allocated = 0.0;
@@ -164,6 +165,7 @@ class OperationsService
             }
             $this->assertBill($company, $bill, 'draft');
             $bill->load('lines', 'customer');
+            CustomerSupplier::query()->where('company_id', $company->id)->where('status', 'active')->lockForUpdate()->findOrFail($bill->customer_id);
             $this->assertHeaderReconciles($company, $bill, false);
             $cost = 0.0;
             foreach ($bill->lines as $line) {

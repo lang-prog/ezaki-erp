@@ -27,7 +27,7 @@ class CompanyProvisioningService
         'warehouses.view', 'warehouses.create', 'warehouses.update', 'warehouses.archive', 'warehouses.transfer',
         'products.view', 'products.create', 'products.update', 'products.archive',
         'inventory.view', 'inventory.transfer', 'inventory.export',
-        'parties.view', 'parties.create', 'parties.update',
+        'parties.view', 'parties.create', 'parties.update', 'parties.archive', 'parties.restore',
         'accounting.view', 'accounting.create', 'accounting.post', 'accounting.reverse', 'accounting.close_period',
         'reports.view', 'reports.export',
         'purchases.view', 'purchases.create', 'purchases.update', 'purchases.approve', 'purchases.update_approved', 'purchases.cancel', 'purchases.reverse', 'purchases.print', 'purchases.export',
@@ -173,7 +173,7 @@ class CompanyProvisioningService
                         'subscriptions.view', 'branches.view', 'branches.create', 'branches.update', 'branches.archive',
                         'warehouses.view', 'warehouses.update', 'warehouses.archive', 'products.view', 'products.create',
                         'products.update', 'products.archive', 'inventory.view', 'inventory.transfer', 'parties.view',
-                        'parties.create', 'parties.update', 'accounting.view', 'accounting.create', 'reports.view', 'reports.export',
+                        'parties.create', 'parties.update', 'parties.archive', 'parties.restore', 'accounting.view', 'accounting.create', 'reports.view', 'reports.export',
                     ]
                     : ['users.view', 'roles.view', 'branches.view', 'warehouses.view', 'products.view', 'inventory.view', 'parties.view', 'accounting.view', 'reports.view'];
                 $role->syncPermissions(Permission::query()->whereIn('name', $rolePermissions)->get());

@@ -271,7 +271,21 @@ class CoreErpController extends Controller
 
     public function parties(Request $request): JsonResponse
     {
-        return response()->json(['data' => DB::table('customer_suppliers')->where('company_id', $this->company($request)->id)->where('status', 'active')->when($request->filled('q'), fn ($query) => $query->where('name', 'like', '%'.$request->string('q')->toString().'%'))->orderBy('name')->paginate(25)]);
+        $filters = $request->validate(['q' => ['nullable', 'string', 'max:255']]);
+        $search = trim($filters['q'] ?? '');
+
+        return response()->json(['data' => CustomerSupplier::query()
+            ->where('company_id', $this->company($request)->id)
+            ->where('status', 'active')
+            ->when($search !== '', fn ($query) => $query->where(function ($matches) use ($search): void {
+                $matches->where('name', 'like', '%'.$search.'%')
+                    ->orWhere('phone', 'like', '%'.$search.'%')
+                    ->orWhereHas('account', fn ($account) => $account->where('code', 'like', '%'.$search.'%'));
+            }))
+            ->with('account:id,code')
+            ->orderBy('name')
+            ->paginate(25)
+            ->withQueryString()]);
     }
 
     public function createParty(Request $request, AccountingService $accounting): JsonResponse
@@ -301,6 +315,24 @@ class CoreErpController extends Controller
         abort_unless($data['is_customer'] || $data['is_supplier'], 422, 'Select customer, supplier, or both.');
 
         return response()->json(['data' => $accounting->updateParty($this->company($request), $party, $request->user(), $data)]);
+    }
+
+    public function archiveParty(Request $request, CustomerSupplier $party, AccountingService $accounting): JsonResponse
+    {
+        $company = $this->company($request);
+        $party = CustomerSupplier::query()->where('company_id', $company->id)->findOrFail($party->id);
+        $data = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
+
+        return response()->json(['data' => $accounting->archiveParty($company, $party, $request->user(), $data['reason'] ?? null)]);
+    }
+
+    public function restoreParty(Request $request, CustomerSupplier $party, AccountingService $accounting): JsonResponse
+    {
+        $company = $this->company($request);
+        $party = CustomerSupplier::query()->where('company_id', $company->id)->findOrFail($party->id);
+        $data = $request->validate(['reason' => ['nullable', 'string', 'max:1000']]);
+
+        return response()->json(['data' => $accounting->restoreParty($company, $party, $request->user(), $data['reason'] ?? null)]);
     }
 
     public function accounts(Request $request): JsonResponse

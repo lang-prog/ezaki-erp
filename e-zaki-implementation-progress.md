@@ -582,3 +582,31 @@ Implemented against the audit findings without rewriting historical journals, bi
 Validation in this workspace: PHPUnit **114 tests / 1,376 assertions**, 0 failures, 2 environment-dependent skips; JavaScript **10/10**; Vite production build passed; Pint passed; Composer validation passed; OpenAPI lint passed (**17 paths / 19 operations**); production dependency audit reported **0 vulnerabilities**. Full details, exact commands, limitations, migration and rollback notes are in `remediation-results.md`.
 
 External acceptance remains open: the additive migration was exercised through isolated SQLite tests but not applied to MySQL; MySQL concurrency, authenticated browser walkthrough, production configuration, and deployment were not run. License signature tests requiring ephemeral OpenSSL key generation were skipped because the configured PHP CLI cannot create a keypair. Older offline-license rows must be reactivated with newly signed claims after identity configuration before protected use. No `.env` was read, no production database was accessed, and no deployment or push occurred.
+
+## Current task — party archive/search, invoice references and typography
+
+Status: implementation and focused local checks complete; operator-facing browser/MySQL verification remains pending. No Phase 4 work, Velzon integration, migration, production access, or `.env` inspection was performed.
+
+Implemented:
+
+- Customer and supplier archiving/restoration uses the existing `customer_suppliers.status` field. Tenant-scoped permission-gated POST routes keep the party, account, invoices, journals, receipts, vouchers and allocations; audit records include actor, party name, status transition and optional reason. Archived parties remain available to reports/statements and are excluded from new bill, receipt and payment selection/posting.
+- `/customers`, `/suppliers` and `/parties` now perform server-side name/phone/account-code search with active/archived/all and date filters, and retain query values through pagination.
+- Operations tables, detail pages and invoice/operational print views distinguish the internal number from the original supplier/customer invoice number. Empty values have a clear fallback; invoice print labels are bilingual.
+- Small CSS text rules in the main, navigation, help-center and print styles were raised to at least 12px; table headings are 13px and body copy remains 14px. The print template's previously mojibaked Arabic copy and dash fallback were restored to UTF-8.
+
+Files changed:
+
+- Backend: `app/Http/Controllers/Api/V1/CoreErpController.php`, `app/Http/Controllers/Web/CoreErpPageController.php`, `app/Services/AccountingReportService.php`, `app/Services/AccountingService.php`, `app/Services/CompanyProvisioningService.php`, `app/Services/OperationsService.php`, `routes/api.php`.
+- UI/translations/styles: `resources/js/Pages/Company/BillView.jsx`, `resources/js/Pages/Company/Operations.jsx`, `resources/js/Pages/Company/Parties.jsx`, `resources/js/Pages/Company/PartyProfile.jsx`, `resources/js/i18n.js`, `resources/css/app.css`, `resources/css/help-center.css`, `resources/css/navigation.css`, `resources/views/operations/print-layout.blade.php`.
+- Tests and tracking: `tests/Feature/PartyArchiveSearchTest.php`, `editandnew.md`, this file.
+
+Local verification:
+
+- Targeted party, numbering, accounting UX and operations tests: **63 passed, 1,215 assertions**.
+- Full PHPUnit suite: **269 passed, 1 failed, 2 skipped (3,517 assertions)**. The single failure is the existing `PhaseTwoCoreTest::test_customer_supplier_uses_one_auto_coded_child_account` expectation (`1.2.1` versus actual `1.2.2`); do not report the full suite as passing.
+- Pint on modified PHP files: passed.
+- `npm run build`: passed (855 modules); Vite emitted its existing large-chunk advisory.
+- CSS scan found no `font-size`/`font` declarations below 12px (or `.75rem`).
+- `git diff --check`: clean. SQLite schema declares original invoice-number columns NOT NULL, so a NULL database row cannot be produced by these local tests; React and print output paths still use explicit empty-value fallbacks.
+
+Do not mark G1–G4 `DONE` until the complete-suite failure is resolved independently as appropriate and the operator verifies RTL/LTR browser behavior, print output, and deployment acceptance. The production database and hosting environment were not touched.

@@ -95,6 +95,54 @@ class AccountingService
         });
     }
 
+    public function archiveParty(Company $company, CustomerSupplier $party, User $actor, ?string $reason = null): CustomerSupplier
+    {
+        abort_unless((int) $party->company_id === (int) $company->id, 404);
+
+        return DB::transaction(function () use ($company, $party, $actor, $reason): CustomerSupplier {
+            $party = CustomerSupplier::query()->where('company_id', $company->id)->lockForUpdate()->findOrFail($party->id);
+            if ($party->status === 'archived') {
+                return $party;
+            }
+
+            $party->forceFill(['status' => 'archived'])->save();
+            app(AuditRecorder::class)->record(
+                'parties.archived',
+                $party,
+                $company->id,
+                $actor->id,
+                ['name' => $party->name, 'account_id' => $party->account_id],
+                context: ['reason' => $reason, 'before' => ['status' => 'active'], 'after' => ['status' => 'archived']],
+            );
+
+            return $party->fresh('account');
+        });
+    }
+
+    public function restoreParty(Company $company, CustomerSupplier $party, User $actor, ?string $reason = null): CustomerSupplier
+    {
+        abort_unless((int) $party->company_id === (int) $company->id, 404);
+
+        return DB::transaction(function () use ($company, $party, $actor, $reason): CustomerSupplier {
+            $party = CustomerSupplier::query()->where('company_id', $company->id)->lockForUpdate()->findOrFail($party->id);
+            if ($party->status === 'active') {
+                return $party;
+            }
+
+            $party->forceFill(['status' => 'active'])->save();
+            app(AuditRecorder::class)->record(
+                'parties.restored',
+                $party,
+                $company->id,
+                $actor->id,
+                ['name' => $party->name, 'account_id' => $party->account_id],
+                context: ['reason' => $reason, 'before' => ['status' => 'archived'], 'after' => ['status' => 'active']],
+            );
+
+            return $party->fresh('account');
+        });
+    }
+
     public function postOpeningBalance(Company $company, User $actor, CustomerSupplier $party): ?JournalEntry
     {
         abort_unless((int) $party->company_id === (int) $company->id, 404);
@@ -157,7 +205,7 @@ class AccountingService
     {
         return DB::transaction(function () use ($company, $actor, $data): Receipt {
             $counterpartyType = $data['counterparty_type'] ?? 'customer';
-            $party = $counterpartyType === 'customer' ? CustomerSupplier::query()->where('company_id', $company->id)->where('is_customer', true)->findOrFail((int) $data['party_id']) : null;
+            $party = $counterpartyType === 'customer' ? CustomerSupplier::query()->where('company_id', $company->id)->where('is_customer', true)->where('status', 'active')->lockForUpdate()->findOrFail((int) $data['party_id']) : null;
             $sourceAccount = $this->paymentSourceAccount($company, $data);
             $counterpartyAccount = $counterpartyType === 'other' ? $this->postableOtherAccount($company, (int) $data['other_account_id'], $sourceAccount) : $party?->account;
             $date = $data['receipt_date'];
@@ -188,7 +236,7 @@ class AccountingService
     {
         return DB::transaction(function () use ($company, $actor, $data): PaymentVoucher {
             $counterpartyType = $data['counterparty_type'] ?? 'supplier';
-            $party = $counterpartyType === 'supplier' ? CustomerSupplier::query()->where('company_id', $company->id)->where('is_supplier', true)->findOrFail((int) $data['party_id']) : null;
+            $party = $counterpartyType === 'supplier' ? CustomerSupplier::query()->where('company_id', $company->id)->where('is_supplier', true)->where('status', 'active')->lockForUpdate()->findOrFail((int) $data['party_id']) : null;
             $sourceAccount = $this->paymentSourceAccount($company, $data);
             $counterpartyAccount = $counterpartyType === 'other' ? $this->postableOtherAccount($company, (int) $data['other_account_id'], $sourceAccount) : $party?->account;
             $date = $data['voucher_date'];

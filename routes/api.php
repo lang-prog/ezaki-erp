@@ -70,6 +70,8 @@ Route::prefix('v1')->group(function (): void {
         Route::middleware('can:parties.view')->get('/parties', [CoreErpController::class, 'parties'])->middleware('throttle:api.read');
         Route::middleware('can:parties.create')->post('/parties', [CoreErpController::class, 'createParty'])->middleware('throttle:api.write');
         Route::middleware('can:parties.update')->put('/parties/{party}', [CoreErpController::class, 'updateParty'])->middleware('throttle:api.write');
+        Route::middleware('can:parties.archive')->post('/parties/{party}/archive', [CoreErpController::class, 'archiveParty'])->middleware('throttle:api.write');
+        Route::middleware('can:parties.restore')->post('/parties/{party}/restore', [CoreErpController::class, 'restoreParty'])->middleware('throttle:api.write');
         Route::middleware('can:accounting.view')->get('/accounts', [CoreErpController::class, 'accounts'])->middleware('throttle:api.read');
         Route::middleware('can:accounting.create')->post('/accounts/initialize', [CoreErpController::class, 'initializeAccounts'])->middleware('throttle:api.write');
         Route::middleware('can:accounting.view')->get('/accounts/{account}/statement', [CoreErpController::class, 'accountStatement'])->middleware('throttle:api.read');

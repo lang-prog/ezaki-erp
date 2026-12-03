@@ -160,8 +160,8 @@ class CoreErpPageController extends Controller
             'kind' => $kind,
             'cashboxes' => Cashbox::query()->where('company_id', $companyId)->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'banks' => Bank::query()->where('company_id', $companyId)->where('is_active', true)->orderBy('name')->get(['id', 'name']),
-            'capabilities' => $this->capabilities($request, ['accounting.view', 'accounting.post']),
-            'canPost' => $request->user()->isCompanyOwner() || $request->user()->can('accounting.post'),
+            'capabilities' => $this->capabilities($request, ['accounting.view', 'parties.archive', 'parties.restore']),
+            'canPost' => $party->status === 'active' && ($request->user()->isCompanyOwner() || $request->user()->can('accounting.post')),
         ]);
     }
 
@@ -169,21 +169,29 @@ class CoreErpPageController extends Controller
     {
         $company = $request->attributes->get('company');
         $companyId = (int) $company->id;
-        $range = $request->validate(['from' => ['nullable', 'date'], 'to' => ['nullable', 'date']]);
+        $range = $request->validate([
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date'],
+            'q' => ['nullable', 'string', 'max:255'],
+            'status' => ['nullable', 'in:active,archived,all'],
+        ]);
         $from = $range['from'] ?? now()->startOfMonth()->toDateString();
         $to = $range['to'] ?? now()->endOfMonth()->toDateString();
+        $status = $range['status'] ?? 'active';
+        $search = trim($range['q'] ?? '');
         abort_if($from > $to, 422, 'The report start date must be before the end date.');
-        $summary = $reports->partySummary($company, $kind, $from, $to);
+        $summary = $reports->partySummary($company, $kind, $from, $to, $status, $search);
 
         return Inertia::render('Company/Parties', [
-            'parties' => CustomerSupplier::query()->where('company_id', $companyId)->where('status', 'active')->when($kind === 'customer', fn ($query) => $query->where('is_customer', true))->when($kind === 'supplier', fn ($query) => $query->where('is_supplier', true))->with('account:id,code')->orderBy('name')->paginate(25),
             'reportRows' => $summary['rows'],
             'reportSummary' => $summary['summary'],
             'from' => $from,
             'to' => $to,
+            'search' => $search,
+            'statusFilter' => $status,
             'kind' => $kind,
             'accounts' => Account::query()->where('company_id', $companyId)->where('is_active', true)->orderBy('code')->get(['id', 'code', 'name', 'account_type']),
-            'capabilities' => $this->capabilities($request, ['parties.create', 'parties.update']),
+            'capabilities' => $this->capabilities($request, ['parties.create', 'parties.update', 'parties.archive', 'parties.restore']),
         ]);
     }
 

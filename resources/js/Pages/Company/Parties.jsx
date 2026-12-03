@@ -1,10 +1,10 @@
-import { Link, useForm, usePage } from '@inertiajs/react';
+import { Link, router, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import CompanyLayout from '../../Layouts/CompanyLayout';
 import { translate } from '../../i18n';
 import { useCoreApi } from '../../useCoreApi';
 
-export default function Parties({ parties, reportRows, reportSummary = {}, kind = null, from = '', to = '', accounts = [], capabilities = {} }) {
+export default function Parties({ parties, reportRows, reportSummary = {}, kind = null, from = '', to = '', search = '', statusFilter = 'active', accounts = [], capabilities = {} }) {
     const { locale, flash = {}, errors = {} } = usePage().props;
     const t = (key) => translate(locale, key);
     const { notice, processing, send } = useCoreApi();
@@ -12,6 +12,7 @@ export default function Parties({ parties, reportRows, reportSummary = {}, kind 
     const rows = reportRows?.data ?? parties?.data ?? [];
     const [editing, setEditing] = useState(null);
     const [showCreate, setShowCreate] = useState(false);
+    const [filters, setFilters] = useState({ q: search, status: statusFilter, from, to });
     const [form, setForm] = useState({ name: '', parent_account_id: '', email: '', phone: '', tax_number: '', address: '', is_customer: kind !== 'supplier', is_supplier: kind === 'supplier', opening_balance: '0', credit_limit: '' });
     const number = (value, fraction = 2) => new Intl.NumberFormat(locale === 'ar' ? 'ar-EG' : 'en-US', { minimumFractionDigits: fraction, maximumFractionDigits: fraction }).format(Number(value ?? 0));
     const paginationLabel = (label) => label.replace(/<[^>]*>/g, '').replace(/&laquo;/g, '«').replace(/&raquo;/g, '»').replace(/&hellip;/g, '…');
@@ -19,6 +20,27 @@ export default function Parties({ parties, reportRows, reportSummary = {}, kind 
     const reportTitle = kind === 'customer' ? t('customerBalances') : kind === 'supplier' ? t('supplierBalances') : t('partyBalances');
     const update = (key, value) => setForm((current) => ({ ...current, [key]: value }));
     const openEdit = (party) => setEditing({ id: party.id, name: party.name, parent_account_id: party.parent_account_id ?? party.account_id ?? '', email: party.email ?? '', phone: party.phone ?? '', tax_number: party.tax_number ?? '', address: party.address ?? '', is_customer: Boolean(party.is_customer), is_supplier: Boolean(party.is_supplier), opening_balance: party.opening_balance ?? '0', credit_limit: party.credit_limit ?? '' });
+    const applyFilters = (event) => {
+        event.preventDefault();
+        router.get(window.location.pathname, filters, { preserveState: true, preserveScroll: true, replace: true });
+    };
+    const clearSearch = () => {
+        const next = { ...filters, q: '' };
+        setFilters(next);
+        router.get(window.location.pathname, next, { preserveState: true, preserveScroll: true, replace: true });
+    };
+    const archiveParty = async (party) => {
+        if (!window.confirm(t('archivePartyConfirm').replace(':name', party.name))) return;
+        const reason = window.prompt(t('partyArchiveReason'));
+        if (reason === null) return;
+        await send(`parties/${party.id}/archive`, 'POST', { reason });
+    };
+    const restoreParty = async (party) => {
+        if (!window.confirm(t('restorePartyConfirm').replace(':name', party.name))) return;
+        const reason = window.prompt(t('partyRestoreReason'));
+        if (reason === null) return;
+        await send(`parties/${party.id}/restore`, 'POST', { reason });
+    };
     const sample = JSON.stringify({ schema_version: 1, cutoff_date: '2026-09-30', parties: [{ name: 'عميل تجريبي', type: 'customer', opening_balance: 12500, opening_balance_direction: 'debit', phone: '', email: '' }, { name: 'مورد تجريبي', type: 'supplier', opening_balance: 8300, opening_balance_direction: 'credit', phone: '', email: '' }] }, null, 2);
 
     return <CompanyLayout title={partyTitle}>
@@ -31,14 +53,39 @@ export default function Parties({ parties, reportRows, reportSummary = {}, kind 
 
         <section className="erp-section party-report-section printable-report">
             <div className="erp-section__header party-report-heading"><div><h2>{reportTitle}</h2><p>{t('partyReportPeriod')}: <strong>{from}</strong> — <strong>{to}</strong></p></div><span className="report-count">{number(reportRows?.total ?? rows.length, 0)} {t('partyCount')}</span></div>
-            <form method="get" className="party-report-filters no-print"><label className="field"><span>{t('fromDate')}</span><input type="date" name="from" defaultValue={from} required /></label><label className="field"><span>{t('toDate')}</span><input type="date" name="to" defaultValue={to} required /></label><button type="submit" className="erp-button erp-button--primary">{t('apply')}</button></form>
+            <form onSubmit={applyFilters} className="party-report-filters no-print">
+                <label className="field"><span>{kind === 'customer' ? t('searchCustomer') : kind === 'supplier' ? t('searchSupplier') : t('searchCustomerOrSupplier')}</span><input type="search" dir="auto" value={filters.q} onChange={(event) => setFilters({ ...filters, q: event.target.value })} /></label>
+                <label className="field"><span>{t('filterStatus')}</span><select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}><option value="active">{t('statusActive')}</option><option value="archived">{t('statusArchived')}</option><option value="all">{t('statusAll')}</option></select></label>
+                <label className="field"><span>{t('fromDate')}</span><input type="date" value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} required /></label>
+                <label className="field"><span>{t('toDate')}</span><input type="date" value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value })} required /></label>
+                <div className="row-actions"><button type="submit" className="erp-button erp-button--primary">{t('searchParty')}</button><button type="button" className="erp-button erp-button--secondary" onClick={clearSearch}>{t('clearSearch')}</button></div>
+            </form>
             <div className="erp-grid-cards party-summary-cards">
                 <div className="erp-card"><span>{t('totalWeight')}</span><strong>{number(reportSummary.weight, 3)}</strong><small>{t('tonUnit')}</small></div>
                 <div className="erp-card"><span>{t('goodsValue')}</span><strong>{number(reportSummary.goods_value)}</strong><small>{t('currency')}</small></div>
                 <div className="erp-card"><span>{t('periodPayments')}</span><strong>{number(reportSummary.payments)}</strong><small>{t('currency')}</small></div>
                 <div className="erp-card erp-card--balance"><span>{t('totalBalance')}</span><strong>{number(reportSummary.balance)}</strong><small>{t('currency')}</small></div>
             </div>
-            <div className="erp-table-wrap party-report-table-wrap"><table className="erp-table party-report-table"><thead><tr><th>{t('customerSupplier')}</th><th>{t('partyType')}</th><th>{t('weight')}</th><th>{t('goodsValue')}</th><th>{t('invoiceTotal')}</th><th>{t('periodPayments')}</th><th>{t('balance')}</th><th className="no-print">{t('actions')}</th></tr></thead><tbody>{rows.map((party) => <tr key={party.id}><td><Link href={`/${party.is_supplier && !party.is_customer ? 'suppliers' : 'customers'}/${party.id}`} className="party-name-link"><strong>{party.name}</strong><small>{party.account?.code ?? '-'}</small></Link></td><td><span className={`party-kind party-kind--${party.party_kind}`}>{party.party_kind === 'both' ? t('customerAndSupplier') : party.party_kind === 'supplier' ? t('isSupplier') : t('isCustomer')}</span></td><td>{number(party.weight, 3)}</td><td>{number(party.goods_value)}</td><td>{number(party.invoice_total)}</td><td>{number(party.payments)}</td><td><strong className={`balance-value ${Number(party.balance) < 0 ? 'is-credit' : 'is-due'}`}>{number(party.balance)}</strong><small className="balance-caption">{Number(party.balance) < 0 ? t('creditBalance') : t('dueBalance')}</small></td><td className="no-print"><div className="row-actions"><Link href={`/reports/account-statement?account_id=${party.account_id}`} className="table-action">{t('accountStatement')}</Link>{capabilities['parties.update'] && <button type="button" className="table-action" onClick={() => openEdit(party)}>{t('edit')}</button>}</div></td></tr>)}</tbody></table>{rows.length === 0 && <div className="erp-empty erp-empty--compact"><strong>{t('noRecords')}</strong><span>{t('partyReportEmpty')}</span></div>}</div>
+            <div className="erp-table-wrap party-report-table-wrap">
+                <table className="erp-table party-report-table">
+                    <thead><tr><th>{t('customerSupplier')}</th><th>{t('partyType')}</th><th>{t('status')}</th><th>{t('linkedAccount')}</th><th>{t('weight')}</th><th>{t('goodsValue')}</th><th>{t('invoiceTotal')}</th><th>{t('periodPayments')}</th><th>{t('balance')}</th><th className="no-print">{t('actions')}</th></tr></thead>
+                    <tbody>{rows.map((party) => <tr key={party.id}>
+                        <td><Link href={`/${party.is_supplier && !party.is_customer ? 'suppliers' : 'customers'}/${party.id}`} className="party-name-link"><strong>{party.name}</strong></Link></td>
+                        <td><span className={`party-kind party-kind--${party.party_kind}`}>{party.party_kind === 'both' ? t('customerAndSupplier') : party.party_kind === 'supplier' ? t('isSupplier') : t('isCustomer')}</span></td>
+                        <td><span className={`party-kind party-kind--${party.status}`}>{party.status === 'archived' ? t('partyArchived') : t('partyRestored')}</span></td>
+                        <td>{party.account?.code ?? '—'}</td>
+                        <td>{number(party.weight, 3)}</td><td>{number(party.goods_value)}</td><td>{number(party.invoice_total)}</td><td>{number(party.payments)}</td>
+                        <td><strong className={`balance-value ${Number(party.balance) < 0 ? 'is-credit' : 'is-due'}`}>{number(party.balance)}</strong><small className="balance-caption">{Number(party.balance) < 0 ? t('creditBalance') : t('dueBalance')}</small></td>
+                        <td className="no-print"><div className="row-actions">
+                            <Link href={`/reports/account-statement?account_id=${party.account_id}`} className="table-action">{t('accountStatement')}</Link>
+                            {party.status === 'active' && capabilities['parties.update'] && <button type="button" className="table-action" onClick={() => openEdit(party)}>{t('edit')}</button>}
+                            {party.status === 'active' && capabilities['parties.archive'] && <button type="button" className="table-action" disabled={processing} onClick={() => archiveParty(party)}>{t('archive')}</button>}
+                            {party.status === 'archived' && capabilities['parties.restore'] && <button type="button" className="table-action" disabled={processing} onClick={() => restoreParty(party)}>{t('restore')}</button>}
+                        </div></td>
+                    </tr>)}</tbody>
+                </table>
+                {rows.length === 0 && <div className="erp-empty erp-empty--compact"><strong>{t('noRecords')}</strong><span>{search ? t('noPartySearchResults') : t('partyReportEmpty')}</span></div>}
+            </div>
             {reportRows?.links && <nav className="pagination no-print" aria-label={t('pagination')}>{reportRows.links.map((link, index) => link.url ? <Link key={`${link.label}-${index}`} href={link.url} className={`erp-button ${link.active ? 'erp-button--primary' : 'erp-button--secondary'}`}>{paginationLabel(link.label)}</Link> : <span key={`${link.label}-${index}`} className="erp-button erp-button--secondary is-disabled">{paginationLabel(link.label)}</span>)}</nav>}
         </section>
 
